@@ -96,70 +96,27 @@ class CorrectionsStore:
         ).fetchone()
         return row
 
-    # ------------------------------------------------------- التطبيق الآلي
+    # ------------------------------------------------------- التطبيق الآلي (معطّل بأمان)
     def apply_ar_preferred(self, knowledge_conn: sqlite3.Connection, en_norm: str) -> int:
-        """طبّق قواعد ar_preferred على مفهوم مصطلحه الإنجليزي en_norm.
+        """لا تطبّق التصحيحات تلقائياً.
 
-        يعيد عدد القواعد المطبقة فعلياً؛ كل محاولة تُدوَّن في
-        correction_applications (APPLIED / SKIPPED) — الشفافية إلزامية.
+        التصحيح البشري يُحفظ كاقتراح فقط. إعادة تطبيق قاعدة ناتجة عن تصحيح
+        واحد قد تعمم اختياراً محلياً على مفاهيم/سياقات أخرى، كما أن المسار
+        القديم لا يوفّر preview وموافقة مستقلة وتراجعاً ذرياً. لذلك يُسجّل
+        الطلب BLOCKED دون تعديل knowledge.db. يلزم تنفيذ واجهة اعتماد قابلة
+        للتراجع قبل إعادة تمكين أي تطبيق.
         """
         rule = self.lookup("term", en_norm, "ar_preferred")
         if rule is None:
             return 0
-        rows = knowledge_conn.execute(
-            """SELECT t.term_id, t.concept_id FROM terms t
-               WHERE t.lang='en' AND t.term_norm=? LIMIT 1""",
-            (en_norm,),
-        ).fetchall()
-        if not rows:
-            self._log(rule["correction_id"], "term", en_norm, "SKIPPED", "لا مفهوم بعد")
-            return 0
-        concept_id = rows[0]["concept_id"]
-        new_norm = _norm(rule["new_value"])
-        # حماية PROVEN الصارمة (مرحلة 1): وجود مصطلح عربي PROVEN بمرتبة preferred
-        # في المفهوم يمنع أي تصحيح آلي مختلف — يُدوَّن BLOCKED ولا يُنَفَّذ؛
-        # حتى القيمة الجديدة نفسها لا تُرقّى فوق مصطلح PROVEN قائم.
-        proven = knowledge_conn.execute(
-            """SELECT term_text, term_norm FROM terms
-               WHERE concept_id=? AND lang='ar' AND status='PROVEN' AND role='preferred'
-               LIMIT 1""",
-            (concept_id,),
-        ).fetchone()
-        if proven is not None and proven["term_norm"] != new_norm:
-            self._log(
-                rule["correction_id"],
-                "term",
-                f"{concept_id}/{en_norm}",
-                "BLOCKED",
-                f"مصطلح PROVEN محمي ({proven['term_text']}) — لا يُستبدل آلياً",
-            )
-            return 0
-        # ترقية المصطلح المصحح (أو إدراجه إن غاب) وتنزيل البقية إلى synonyms.
-        # الطبقة الثانية من الحماية: حتى لو شُطب شرط أعلاه فلا يُنزَّل PROVEN،
-        # ولا تُستبدل قيمة PROVEN قائمة في الـ upsert.
-        knowledge_conn.execute(
-            """UPDATE terms SET role='synonym', dialect_weight=0.0,
-                   context_note='demoted by correction #' || ?
-               WHERE concept_id=? AND lang='ar' AND status != 'PROVEN'""",
-            (rule["correction_id"], concept_id),
+        self._log(
+            rule["correction_id"],
+            "term",
+            en_norm,
+            "BLOCKED",
+            "اقتراح فقط: يتطلب preview وموافقة صريحة وآلية تراجع؛ لا تطبيق تلقائي",
         )
-        knowledge_conn.execute(
-            """INSERT INTO terms (concept_id, lang, term_text, term_norm, role,
-                                  dialect_weight, context_note, source, status)
-               VALUES (?, 'ar', ?, ?, 'preferred', 1.0, ?, ?, 'UNPROVEN')
-               ON CONFLICT(concept_id, lang, term_norm) DO UPDATE SET
-                   role='preferred', dialect_weight=1.0,
-                   context_note=excluded.context_note, source=excluded.source
-               WHERE terms.status != 'PROVEN'""",
-            (
-                concept_id, rule["new_value"], new_norm,
-                f"correction #{rule['correction_id']} by {rule['reviewer'] or 'reviewer'}",
-                f"CORRECTION:{rule['correction_id']}",
-            ),
-        )
-        knowledge_conn.commit()
-        self._log(rule["correction_id"], "term", f"{concept_id}/{en_norm}", "APPLIED", rule["new_value"])
-        return 1
+        return 0
 
     def _log(self, correction_id: int, target_entity: str, target_key: str, result: str, detail: str) -> None:
         self.conn.execute(
