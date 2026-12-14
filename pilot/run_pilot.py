@@ -7,7 +7,7 @@
 3. محاذاة 1:1 / 1:2 / UNALIGNED مع درجة ثقة **مفككة**.
 4. حفظ في SQLite (knowledge.db) بتصنيف إلزامي UNPROVEN.
 5. مصطلحات + ترجيح سوري (جبس ← مفضل، جبيرة جبسية ← Contextual Synonym).
-6. عرض توضيحي لحلقة التصحيح: قرار مراجع → corrections.db → إعادة تطبيق آلي.
+6. عرض توضيحي آمن: قرار مراجع يُحفظ كاقتراح ولا يغيّر المصطلحات آلياً.
 7. تصدير النتيجة إلى TMX وXLSX (أوراق: Alignments / Terms / Blocked).
 8. تقرير QA بواجهة عربية.
 
@@ -27,8 +27,7 @@ from orthopaedic_knowledge.storage import CorrectionsStore, connect
 
 from .femoral_neck_chapter import build_mock_documents
 
-# قرار مراجع بشري حقيقي الشكل: الترجمة المفضلة لمفهوم AVN
-# (تُسجل قاعدة دائمة في corrections.db وتُطبَّق آلياً في كل تشغيل لاحق)
+# اقتراح تصحيح اصطناعي؛ يُحفظ للمراجعة ولا يُطبَّق تلقائياً.
 DEMO_CORRECTION = {
     "entity": "term",
     "entity_key": "avascular necrosis",
@@ -53,7 +52,7 @@ def run_official_pilot(out_dir: str | Path = Path("out/pilot")) -> dict:
     # 2–5: الخط الكامل (تقطيع → محاذاة → حفظ → مصطلحات + ترجيح سوري)
     summary["pipeline"] = run_pipeline(src_doc, tgt_doc, knowledge_db, corrections_db)
 
-    # 6: حلقة التصحيح المستمرة — إثبات Auto-apply
+    # 6: حفظ اقتراح التصحيح دون تعديل تلقائي
     summary["corrections_demo"] = _demonstrate_corrections(knowledge_db, corrections_db)
 
     # 7: التصدير النهائي — TMX + XLSX (+ CSV اختياري للجداول الخام)
@@ -75,7 +74,7 @@ def run_official_pilot(out_dir: str | Path = Path("out/pilot")) -> dict:
 
 
 def _demonstrate_corrections(knowledge_db: Path, corrections_db: Path) -> dict:
-    """قرار مراجع → قاعدة دائمة → تطبيق آلي فوري → إثبات بالسجلات."""
+    """قرار مراجع → اقتراح دائم → حجب التطبيق التلقائي → إثبات بالسجلات."""
     store = CorrectionsStore(corrections_db)
     conn = connect(knowledge_db)
     try:
@@ -104,8 +103,9 @@ def _demonstrate_corrections(knowledge_db: Path, corrections_db: Path) -> dict:
             "correction_id": cid,
             "rule": f"{DEMO_CORRECTION['entity_key']} → {DEMO_CORRECTION['new_value']}",
             "before_auto_apply": before_txt,
-            "after_auto_apply": after["term_text"] if after else None,
+            "after_proposal": after["term_text"] if after else None,
             "applied": bool(applied),
+            "proposal_only": not bool(applied),
             "applications_log": store.applications(),
         }
     finally:

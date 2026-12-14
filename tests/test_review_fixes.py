@@ -120,9 +120,8 @@ def test_correction_blocked_when_proven_preferred_differs(tmp_path):
         store.close()
 
 
-def test_correction_applies_when_no_proven_conflict(tmp_path):
-    """بلا PROVEN: التصحيح يعمل كالمعتاد، وطبقتا الحماية (فحص مسبق +
-    status != 'PROVEN' في UPDATE/UPSERT) تبقيان شبكة أمان كاملة."""
+def test_correction_remains_proposal_without_proven_conflict(tmp_path):
+    """غياب PROVEN لا يمنح موافقة ضمنية؛ التصحيح يبقى اقتراحاً فقط."""
     store = CorrectionsStore(tmp_path / "c.db")
     conn = connect(tmp_path / "k.db")
     try:
@@ -137,11 +136,13 @@ def test_correction_applies_when_no_proven_conflict(tmp_path):
         )
         conn.commit()
         store.record("term", "splint", "ar_preferred", "جبيرة", reviewer="DR_A")
-        assert store.apply_ar_preferred(conn, "splint") == 1
-        rows = {r["term_text"]: r["role"] for r in conn.execute(
+        before = {r["term_text"]: r["role"] for r in conn.execute(
             "SELECT term_text, role FROM terms WHERE lang='ar'")}
-        assert rows["جبيرة"] == "preferred"
-        assert rows["دعامة"] == "synonym"                     # نزلت لأنها ليست PROVEN
+        assert store.apply_ar_preferred(conn, "splint") == 0
+        after = {r["term_text"]: r["role"] for r in conn.execute(
+            "SELECT term_text, role FROM terms WHERE lang='ar'")}
+        assert after == before
+        assert store.applications()[-1]["result"] == "BLOCKED"
     finally:
         conn.close()
         store.close()

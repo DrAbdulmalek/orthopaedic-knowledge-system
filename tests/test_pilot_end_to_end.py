@@ -19,11 +19,12 @@ def test_full_pilot_end_to_end(tmp_path):
     assert summary["pipeline"]["flags"] >= 1
     assert summary["pipeline"]["concepts"] >= 5
 
-    # حلقة التصحيح: قبل/بعد موثقة
+    # التصحيح محفوظ كاقتراح فقط؛ لا يتغير المصطلح دون مراجعة واعتماد لاحق.
     demo = summary["corrections_demo"]
-    assert demo["applied"] is True
-    assert demo["after_auto_apply"] == "النخر العظمي اللاوعائي"
-    assert demo["applications_log"][-1]["result"] == "APPLIED"
+    assert demo["applied"] is False
+    assert demo["proposal_only"] is True
+    assert demo["after_proposal"] == demo["before_auto_apply"]
+    assert demo["applications_log"][-1]["result"] == "BLOCKED"
 
     # المخرجات موجودة وصالحة فعلياً
     tmx = Path(summary["outputs"]["tmx"])
